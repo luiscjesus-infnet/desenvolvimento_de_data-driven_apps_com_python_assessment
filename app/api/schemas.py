@@ -37,3 +37,12 @@ class NarracaoSaida(BaseModel):
     match_id: int
     estilo: str
     narracao: str
+
+
+class PerguntaEntrada(PartidaEntrada):
+    pergunta: str = Field(min_length=5, examples=["Quem deu mais passes na partida?"])
+
+
+class RespostaSaida(BaseModel):
+    pergunta: str
+    resposta: str

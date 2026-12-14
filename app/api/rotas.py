@@ -1,8 +1,8 @@
 from fastapi import APIRouter, HTTPException
 
-from app import dados, llm
+from app import agente, dados, llm
 from app.api.schemas import (JogadorEntrada, NarracaoEntrada, NarracaoSaida, PartidaEntrada,
-                             PerfilSaida, ResumoSaida)
+                             PerfilSaida, PerguntaEntrada, RespostaSaida, ResumoSaida)
 
 router = APIRouter()
 
@@ -25,3 +25,9 @@ def player_profile(entrada: JogadorEntrada):
 def narration(entrada: NarracaoEntrada):
     texto = llm.narrar(entrada.match_id, entrada.estilo)
     return NarracaoSaida(match_id=entrada.match_id, estilo=entrada.estilo, narracao=texto)
+
+
+@router.post("/ask", response_model=RespostaSaida, summary="Pergunta livre respondida pelo agente")
+def ask(entrada: PerguntaEntrada):
+    resposta = agente.perguntar(entrada.match_id, entrada.pergunta)
+    return RespostaSaida(pergunta=entrada.pergunta, resposta=resposta)
