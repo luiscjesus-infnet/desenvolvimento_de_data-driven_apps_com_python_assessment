@@ -1,6 +1,6 @@
 import streamlit as st
 
-from app import dados, llm
+from app import agente, dados, llm
 
 st.set_page_config(page_title="Análise de Partidas", page_icon="⚽", layout="wide")
 st.title("⚽ Análise de Partidas de Futebol")
@@ -28,7 +28,8 @@ def gerar_texto(funcao, *args):
             st.error(str(erro))
 
 
-aba_resumo, aba_eventos, aba_jogador = st.tabs(["Resumo e narração", "Eventos", "Jogador"])
+aba_resumo, aba_eventos, aba_jogador, aba_comparar, aba_agente = st.tabs(
+    ["Resumo e narração", "Eventos", "Jogador", "Comparar jogadores", "Perguntar ao agente"])
 
 with aba_resumo:
     if st.button("Gerar resumo"):
@@ -41,7 +42,9 @@ with aba_resumo:
         gerar_texto(llm.narrar, match_id, estilo)
 
 with aba_eventos:
-    st.dataframe(eventos, hide_index=True)
+    tipos = st.multiselect("Filtrar por tipo", sorted(eventos["tipo"].unique()), default=["Gol"])
+    filtrados = eventos[eventos["tipo"].isin(tipos)] if tipos else eventos
+    st.dataframe(filtrados, hide_index=True)
 
 with aba_jogador:
     nome = st.selectbox("Jogador", sorted(tabela["jogador"]))
@@ -51,4 +54,39 @@ with aba_jogador:
                "gols": "Gols", "assistencias": "Assistências", "desarmes": "Desarmes"}
     for coluna, (chave, rotulo) in zip(st.columns(6), rotulos.items()):
         coluna.metric(rotulo, perfil[chave])
-    st.json(perfil)
+    with st.expander("Ver em JSON"):
+        st.json(perfil)
+
+    st.divider()
+    estatistica = st.selectbox("Top 10 por", ["passes", "passes_certos", "finalizacoes", "desarmes", "minutos_jogados"])
+    st.bar_chart(tabela.nlargest(10, estatistica).set_index("jogador")[estatistica], horizontal=True)
+    st.dataframe(tabela, hide_index=True)
+
+with aba_comparar:
+    jogadores = sorted(tabela["jogador"])
+    c1, c2 = st.columns(2)
+    j1 = c1.selectbox("Jogador 1", jogadores, index=0)
+    j2 = c2.selectbox("Jogador 2", jogadores, index=1)
+    comparacao = tabela[tabela["jogador"].isin([j1, j2])].set_index("jogador").drop(columns="time").T
+    st.dataframe(comparacao)
+    st.bar_chart(comparacao.drop(index="minutos_jogados"), stack=False)
+
+with aba_agente:
+    st.caption("Ex: Quem deu mais passes na partida? / Qual jogador teve mais finalizações no primeiro tempo?")
+    if "mensagens" not in st.session_state:
+        st.session_state.mensagens = []
+
+    for msg in st.session_state.mensagens:
+        st.chat_message(msg["role"]).write(msg["content"])
+
+    pergunta = st.chat_input("Pergunte algo sobre a partida")
+    if pergunta:
+        st.session_state.mensagens.append({"role": "user", "content": pergunta})
+        st.chat_message("user").write(pergunta)
+        with st.chat_message("assistant"), st.spinner("Pensando..."):
+            try:
+                resposta = agente.perguntar(match_id, pergunta)
+            except llm.ErroLLM as erro:
+                resposta = f"Erro: {erro}"
+            st.write(resposta)
+        st.session_state.mensagens.append({"role": "assistant", "content": resposta})
