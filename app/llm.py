@@ -15,8 +15,9 @@ def criar_llm(temperatura: float = 0.3) -> ChatOpenAI:
     chave = os.environ.get("GROQ_API_KEY")
     if not chave:
         raise ErroLLM("A variável de ambiente GROQ_API_KEY não foi configurada.")
+    # comecei com o gpt-oss-20b, mas ele às vezes gastava todo o limite "pensando" e voltava vazio
     return ChatOpenAI(
-        model="openai/gpt-oss-20b",
+        model="openai/gpt-oss-120b",
         api_key=chave,
         base_url="https://api.groq.com/openai/v1",
         temperature=temperatura,

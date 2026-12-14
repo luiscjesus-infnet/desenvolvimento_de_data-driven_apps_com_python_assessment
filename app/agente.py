@@ -54,8 +54,13 @@ def comparar_jogadores(match_id: int, jogador1: str, jogador2: str) -> str:
     for nome, perfil in zip((jogador1, jogador2), perfis):
         if perfil is None:
             return f"Jogador '{nome}' não encontrado nesta partida."
-    return "\n".join(f"{p['jogador']} ({p['time']}): " + ", ".join(f"{k}={p[k]}" for k in ESTATISTICAS)
-                     for p in perfis)
+
+    a, b = perfis
+    linhas = [f"{a['jogador']} ({a['time']}) x {b['jogador']} ({b['time']})"]
+    for k in ESTATISTICAS:
+        maior = a["jogador"] if a[k] > b[k] else b["jogador"] if b[k] > a[k] else "empate"
+        linhas.append(f"{k}: {a[k]} x {b[k]} (maior: {maior})")
+    return "\n".join(linhas)
 
 
 PROMPT_AGENTE = """Você é um analista de futebol que responde perguntas sobre uma partida da StatsBomb.
@@ -67,6 +72,7 @@ Siga estes passos:
 2. Use sempre o match_id informado. "Primeiro tempo" é tempo=1 e "segundo tempo" é tempo=2.
 3. Se precisar, chame mais de uma ferramenta antes de responder.
 4. Responda em português, de forma curta, citando os números que as ferramentas trouxeram.
+   Se houver empate no topo do ranking, cite todos os empatados.
 Nunca invente dados. Se a ferramenta não trouxer a informação, diga que não encontrou."""
 
 
