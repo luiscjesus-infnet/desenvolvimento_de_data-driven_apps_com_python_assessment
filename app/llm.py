@@ -25,11 +25,16 @@ def criar_llm(temperatura: float = 0.3) -> ChatOpenAI:
     )
 
 
-def texto_da_partida(match_id: int) -> str:
+def texto_da_partida(match_id: int, com_finalizacoes: bool = False) -> str:
     """Transforma os dados da partida em texto para mandar ao modelo."""
     texto = f"Placar final: {dados.placar(match_id)}\n\nEventos principais:\n"
     for _, e in dados.eventos_principais(match_id).iterrows():
         texto += f"- {e.minuto}' {e.tipo}: {e.jogador} ({e.time}) {e.detalhe}\n"
+
+    if com_finalizacoes:
+        texto += "\nFinalizações:\n"
+        for _, f in dados.finalizacoes(match_id).iterrows():
+            texto += f"- {f.minuto}' {f.jogador} ({f.time}): {f.resultado}, xG {f.xg}\n"
     return texto
 
 
@@ -63,3 +68,26 @@ PROMPT_RESUMO = ChatPromptTemplate.from_messages([
 
 def sumarizar(match_id: int) -> str:
     return _gerar(PROMPT_RESUMO, {"dados": texto_da_partida(match_id)}, 0.3)
+
+
+ESTILOS = {
+    "formal": "Formal: técnico e objetivo, linguagem sóbria, como uma transmissão tradicional de rádio.",
+    "humoristico": "Humorístico: descontraído e criativo, com piadas leves e trocadilhos, sem ofender ninguém.",
+    "tecnico": "Técnico: análise detalhada dos lances, comentando a qualidade das chances (xG), "
+               "as substituições e como elas mudaram o jogo.",
+}
+
+PROMPT_NARRACAO = ChatPromptTemplate.from_messages([
+    ("system",
+     "Você é um narrador de futebol. Conte a partida em ordem cronológica, em 3 a 5 parágrafos, "
+     "em português do Brasil, usando apenas os eventos recebidos. Não invente lances nem jogadores.\n"
+     "Estilo da narração: {estilo}"),
+    ("human", "{dados}"),
+])
+
+
+def narrar(match_id: int, estilo: str = "formal") -> str:
+    if estilo not in ESTILOS:
+        raise ValueError(f"Estilo inválido. Use: {', '.join(ESTILOS)}")
+    entrada = {"estilo": ESTILOS[estilo], "dados": texto_da_partida(match_id, com_finalizacoes=True)}
+    return _gerar(PROMPT_NARRACAO, entrada, 0.9 if estilo == "humoristico" else 0.5)
