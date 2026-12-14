@@ -25,11 +25,38 @@ def criar_llm(temperatura: float = 0.3) -> ChatOpenAI:
     )
 
 
+FASES = {1: "1º tempo", 2: "2º tempo", 3: "prorrogação", 4: "prorrogação"}
+
+
 def texto_da_partida(match_id: int, com_finalizacoes: bool = False) -> str:
     """Transforma os dados da partida em texto para mandar ao modelo."""
-    texto = f"Placar final: {dados.placar(match_id)}\n\nEventos principais:\n"
-    for _, e in dados.eventos_principais(match_id).iterrows():
-        texto += f"- {e.minuto}' {e.tipo}: {e.jogador} ({e.time}) {e.detalhe}\n"
+    eventos = dados.eventos_principais(match_id)
+    times = dados.buscar_partida(match_id)["team"].dropna().unique().tolist()
+    gols_time = dict.fromkeys(times, 0)
+
+    linhas = ""
+    for _, e in eventos.iterrows():
+        quem = f"sai {e.jogador}, {e.detalhe}" if e.tipo == "Substituição" else f"{e.jogador} {e.detalhe}"
+        if e.tipo in ("Gol", "Gol contra"):
+            # placar parcial ajuda o modelo a não se perder na ordem dos gols
+            marcou = e.time if e.tipo == "Gol" else next(t for t in times if t != e.time)
+            gols_time[marcou] += 1
+            quem += f" (placar: {times[0]} {gols_time[times[0]]} x {gols_time[times[1]]} {times[1]})"
+        linhas += f"- {e.minuto}' ({FASES[e.tempo]}) {e.tipo} - {e.time}: {quem}\n"
+
+    # o modelo confundia empate com vitória, então mando o resultado pronto
+    maior, menor = max(gols_time.values()), min(gols_time.values())
+    if maior == menor:
+        resultado = f"empate por {maior} a {menor}"
+    else:
+        resultado = f"vitória de {max(gols_time, key=gols_time.get)} por {maior} a {menor}"
+
+    texto = (f"Placar final: {dados.placar(match_id)}\nResultado com bola rolando: {resultado}\n\n"
+             f"Eventos principais:\n{linhas}")
+
+    # o modelo erra a contagem quando o jogador marca mais de um gol, então já mando somado
+    gols = eventos[eventos["tipo"] == "Gol"]["jogador"].value_counts()
+    texto += "\nGols por jogador: " + (", ".join(f"{j} ({n})" for j, n in gols.items()) or "nenhum") + "\n"
 
     if com_finalizacoes:
         texto += "\nFinalizações:\n"
@@ -40,13 +67,15 @@ def texto_da_partida(match_id: int, com_finalizacoes: bool = False) -> str:
 
 def _gerar(prompt, entrada: dict, temperatura: float) -> str:
     cadeia = prompt | criar_llm(temperatura) | StrOutputParser()
-    try:
-        resposta = cadeia.invoke(entrada)
-    except Exception as erro:
-        raise ErroLLM(f"Não foi possível gerar o texto agora ({erro}).")
-    if not resposta.strip():
-        raise ErroLLM("O modelo devolveu uma resposta vazia. Tente novamente.")
-    return resposta.strip()
+    # às vezes o modelo volta vazio, então tento mais uma vez
+    for _ in range(2):
+        try:
+            resposta = cadeia.invoke(entrada).strip()
+        except Exception as erro:
+            raise ErroLLM(f"Não foi possível gerar o texto agora ({erro}).")
+        if resposta:
+            return resposta
+    raise ErroLLM("O modelo devolveu uma resposta vazia. Tente novamente.")
 
 
 PROMPT_RESUMO = ChatPromptTemplate.from_messages([
@@ -54,14 +83,19 @@ PROMPT_RESUMO = ChatPromptTemplate.from_messages([
      "Você é um jornalista esportivo. Escreva um resumo curto da partida, com no máximo 5 frases, "
      "usando SOMENTE os dados recebidos.\n"
      "Regras:\n"
-     "- Comece pelo resultado (quem venceu e o placar, ou empate).\n"
-     "- Cite os autores dos gols e das assistências.\n"
+     "- Comece pelo resultado: quem venceu e o placar. Se os dois times fizeram o mesmo número de gols, "
+     "o jogo EMPATOU (nunca escreva \"venceu por 3 a 3\"); se houve pênaltis, diga quem venceu nos pênaltis.\n"
+     "- Gol contra é feito pelo jogador indicado, mas conta para o time adversário.\n"
+     "- Cite os autores dos gols (use a contagem de gols por jogador) e das assistências.\n"
+     "- Use o nome mais conhecido do jogador (ex: Messi em vez do nome completo).\n"
      "- Mencione cartões vermelhos e a disputa de pênaltis, se houver.\n"
-     "- Não invente lances, nomes ou números.\n"
+     "- Não invente lances, nomes ou números e não repita informações.\n"
      "- Português do Brasil, texto corrido, sem listas.\n\n"
-     "Exemplo do formato esperado:\n"
+     "Exemplos do formato esperado:\n"
      "\"O time A venceu o time B por 3 a 1. Os destaques foram os gols de João e Lucas, "
-     "além de uma assistência de Ana.\""),
+     "além de uma assistência de Ana.\"\n"
+     "\"O time A e o time B empataram por 2 a 2, e o time B ficou com a vitória nos pênaltis por 4 a 3. "
+     "Pedro marcou os dois gols do time A e Caio balançou a rede duas vezes pelo time B.\""),
     ("human", "{dados}"),
 ])
 
@@ -80,7 +114,14 @@ ESTILOS = {
 PROMPT_NARRACAO = ChatPromptTemplate.from_messages([
     ("system",
      "Você é um narrador de futebol. Conte a partida em ordem cronológica, em 3 a 5 parágrafos, "
-     "em português do Brasil, usando apenas os eventos recebidos. Não invente lances nem jogadores.\n"
+     "em português do Brasil, usando apenas os eventos recebidos.\n"
+     "Regras:\n"
+     "- Não invente lances, jogadores ou números. Os dados não dizem como cada gol foi feito "
+     "(cabeça, chute de fora, etc.), então não descreva isso.\n"
+     "- Siga a ordem dos minutos e use o placar parcial informado em cada gol.\n"
+     "- Dê destaque aos gols e cartões; cite as substituições de forma breve.\n"
+     "- Use o nome mais conhecido dos jogadores (ex: Messi, Mbappé).\n"
+     "- Texto corrido, sem títulos e sem listas.\n"
      "Estilo da narração: {estilo}"),
     ("human", "{dados}"),
 ])
@@ -89,5 +130,7 @@ PROMPT_NARRACAO = ChatPromptTemplate.from_messages([
 def narrar(match_id: int, estilo: str = "formal") -> str:
     if estilo not in ESTILOS:
         raise ValueError(f"Estilo inválido. Use: {', '.join(ESTILOS)}")
-    entrada = {"estilo": ESTILOS[estilo], "dados": texto_da_partida(match_id, com_finalizacoes=True)}
-    return _gerar(PROMPT_NARRACAO, entrada, 0.9 if estilo == "humoristico" else 0.5)
+    # o xG das finalizações só interessa para a análise técnica
+    texto = texto_da_partida(match_id, com_finalizacoes=(estilo == "tecnico"))
+    entrada = {"estilo": ESTILOS[estilo], "dados": texto}
+    return _gerar(PROMPT_NARRACAO, entrada, 0.8 if estilo == "humoristico" else 0.4)

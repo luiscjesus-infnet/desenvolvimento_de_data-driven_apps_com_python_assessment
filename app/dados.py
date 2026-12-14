@@ -50,7 +50,7 @@ def placar(match_id: int) -> str:
 
     penaltis = ev[(ev["period"] == 5) & (ev["shot_outcome"] == "Goal")]["team"].value_counts()
     if not penaltis.empty:
-        texto += f" (pênaltis: {penaltis.get(times[0], 0)} x {penaltis.get(times[1], 0)})"
+        texto += f" (pênaltis: {times[0]} {penaltis.get(times[0], 0)} x {penaltis.get(times[1], 0)} {times[1]})"
     return texto
 
 
