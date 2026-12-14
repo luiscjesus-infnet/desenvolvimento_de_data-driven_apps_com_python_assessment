@@ -1,4 +1,7 @@
 statsbombpy==1.22.0
 pandas==3.1.2
+fastapi==0.168.1
+uvicorn[standard]==0.57.0
+pydantic==2.14.4
 langchain==1.6.0
 langchain-openai==1.8.10
